@@ -1,0 +1,79 @@
+
+=====1:编译期信息==========编译器：	GCC 9.4.0
+编译时间：	Nov 15 2026 17:05:46
+指针宽度：	64位
+本机字节序	：小端(Little Endian)
+
+====== 第2层：影响Mesa的环境变量=====
+ EGL_PLATFORM                       = (未设置，Mesa将用默认值)
+ LIBGL_ALWAYS_SOFTWARE              = (未设置，Mesa将用默认值)
+ GALLIUM_DRIVER                     = softpipe
+ MESA_LOADER_DRIVER_OVERRIDE        = (未设置，Mesa将用默认值)
+ LP_NUM_THREADS                     = (未设置，Mesa将用默认值)
+ MESA_DEBUG                         = (未设置，Mesa将用默认值)
+提示：改变这些变量再运行一次本程序，对比GL_RENDERER一行即可理解分层
+========第3层：EGL加载器/libEGL======
+  这一层回答：谁提供了EGL？支持哪些客户端API？有哪些扩展？
+EGLDisplay句柄 = 0x5653cca99820
+ EGL版本  = 1.5
+ EGL_VENDOR	= Mesa Project
+ EGL_VERSION	= 1.5
+ EGL_CLIENT_APIS= OpenGL OpenGL_ES 
+  EGL_EXTENSIONS         :
+  [  1]
+  [  2]
+  [  3]
+  [  4]
+  [  5]
+  [  6]
+  [  7]
+  [  8]
+   -----共35个扩展(上面只列出前若干条)-----
+
+=====4、EGLConfig 能申请到什么格式的画布=======
+ 匹配的config数量 = 1（本程序只取第1个
+  EGL_BUFFER_SIZE        = 32
+  EGL_RED_SIZE           = 8
+  EGL_GREEN_SIZE         = 8
+  EGL_BLUE_SIZE          = 8
+  EGL_ALPHA_SIZE         = 8
+  EGL_DEPTH_SIZE         = 0
+  EGL_SAMPLES            = 0
+  EGL_SURFACE_TYPE(位掩码) = 7
+  EGL_RENDERABLE_TYPE(位掩码) = 77
+
+======5:Context/Surface/MakeCurrent======
+  (只有Makeurrent之后，glGetString才有意义) EGLContext	= 0x5653ccb31de0
+ EGLSurface(PBuffer)=0x5653ccb68770(64x64)
+  eglMakeCurrent	= 成功 GL调用现在有归属了
+
+========6：GL/Mesa驱动（谁在真正画像素）======
+  GL_VENDOR	= Intel
+  GL_RENDERER	= Mesa Intel(R) HD Graphics 630 (KBL GT2)
+  GL_VERSION	= OpenGL ES 3.2 Mesa 21.2.6
+  GLSL_VERSION	= OpenGL ES GLSL ES 3.20
+ GL_EXTENSIONS           :
+  [  1]
+  [  2]
+  [  3]
+  [  4]
+  [  5]
+  [  6]
+  [  7]
+  [  8]
+  [  9]
+  [ 10]
+   -----共146个扩展(上面只列出前若干条)-----
+ GL_MAX_TEXTURE_SIZE= 16384
+
+=======7：内核DRM（硬件路径是否存在）====
+  /dev/dri/renderD128 存在-> 有GPU、Mesa可以走硬件驱动
+
+========探测完成：从上到下7层全部走通=========
+
+----------资源释放（顺序：解绑->Surface->Context->Display）-----
+ 已绑定当前context
+ 已销毁EGLSurface
+ 已销毁EGLContext
+ 已eglTerminate
+返回码 = 0(0 表示成功)
