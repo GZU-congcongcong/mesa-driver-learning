@@ -1,0 +1,10 @@
+build/
+*.o
+*.swp
+.log
+gc
+gcc
+git
+make
+python3
+pkg-config
