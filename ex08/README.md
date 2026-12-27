@@ -1,87 +1,31 @@
-# ex08 纹理与采样
+# ex08 — Shader 编译与 NIR 中间表示
 
-## 目标
+> 打通了什么：GLSL 从源码到驱动 ISA 的三段管线，以及 ex08-02 在其中的位置。
 
-搞清楚纹理对象在 Mesa 内部的真实形态，尤其是
-**为什么 `GL_RGBA8` 和 `GL_RGB8` 在驱动里可能长得完全不一样**。
+## 关键机制
 
-## 背景
+- **GLSL 前端**：词法/语法 → AST → GLSL IR；在链接期转换到 NIR（练习配套 Mesa 25.2.8）。
+- **NIR 中端**：SSA 形式的优化与 lowering（常量折叠、DCE 等）。**ex08-02 落在这段**。
+- **驱动后端**：指令选择、寄存器分配、指令调度，生成 GPU 私有 ISA（如 ACO / LLVM / BIR）。
+- **NIR 相比 GLSL AST 好在哪**：GLSL AST 贴近语法、节点多、携带前端信息（精度限定、源码位置、复杂类型），不适合做通用优化；NIR 是 **SSA 形式的低层 IR**，指令少而规整、显式类型与位宽、统一 ALU / TEX / CF 节点，便于常量折叠、DCE、代数化简、peephole 等与源语言无关的优化。Mesa 中 GLSL 与 SPIR-V 都汇合到 NIR，后端只需面向一种 IR 做指令选择、寄存器分配与调度。
 
-纹理是 GL 里最容易产生“我以为”的对象。几个常见误解：
+## 对应 Mesa 真实源码
 
-- 以为 `internalFormat` 和 `format` 是同一件事（前者是存储格式，
-  后者是客户端数据类型）
-- 以为调用 `glTexImage2D` 后数据在显存里是连续一行行的
-  （实际上有 row stride 和 tiling）
-- 以为格式不对会报错（实际上驱动可能内部重写格式）
+- `src/mesa/main/shaderapi.c` — 编译/链接 API 入口
+- `src/compiler/glsl/glsl_parser_extras.cpp` — 前端解析
+- `src/compiler/glsl/gl_nir_linker.c` — 链接期转 NIR 与优化
+- `src/compiler/nir/nir_opt_constant_folding.c` — NIR 常量折叠
+- `src/mesa/state_tracker/st_glsl_to_nir.cpp` — GLSL 到 NIR 的转换入口
 
-Mesa 里纹理的核心对象是 `struct gl_texture_object`，它持有
-一组 `struct gl_texture_image`。后者经过 `st_texture_image`
-转换后变成 `pipe_resource`。
+## 面试可讲点
 
-## 动手
+能讲清「编译成功 ≠ 链接成功 ≠ 驱动拿到 ISA」、每类错误该读谁的日志，以及为什么 Mesa 要用 NIR 作为 GLSL / SPIR-V 与所有驱动后端之间的收敛点。
 
-### 1. 观察格式重写
+## 课后验证参考
 
-```c
-glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 64, 64, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
-```
+> 由配套练习册答案区整理，用于自查；面试前需自行改代码跑一次、能复述。
 
-断点 `st_texture_image_data`，打印最终的 `tmpl.format`。
-你会发现它**不一定是 PIPE_FORMAT_R8G8B8_UNORM**——很多驱动
-会直接升到 RGBA 变体，因为硬件不支持 3 通道格式。
-
-### 2. 观察 swizzle
-
-`pipe_sampler_view` 里有 `swizzle_r/g/b/a` 四个字段。
-GL 的 `GL_TEXTURE_SWIZZLE_*` 最终落在那里。
-
-```c
-glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_SWIZZLE_R, GL_GREEN);
-```
-
-跟踪它如何变成 `PIPE_SWIZZLE_G`。
-
-### 3. 观察采样状态
-
-```gdb
-break st_atom_sampler.c
-```
-
-`st_atom_sampler.c` 把 GL 的 `TEXTURE_MIN_FILTER`、`WRAP_S` 等
-打包成 `pipe_sampler_state`。注意 `wrap` 被压缩成了最多 4 个
-模式——驱动只实现了一部分。
-
-### 4. 观察 mipmap 存储
-
-```c
-glGenerateMipmap(GL_TEXTURE_2D);
-```
-
-断点 `st_GenerateMipmap`，看每一级 level 是否真的创建了独立的
-`pipe_resource`。llvmpipe 会，但有些硬件用单一连续分配。
-
-## 课后动手
-
-1. 创建 64×64 的 `GL_RGB8` 纹理，用
-   `glGetTexLevelParameteriv(GL_TEXTURE_INTERNAL_FORMAT)` 读回，
-   对比你传入的值。解释差异。
-
-2. 用 `GL_RED` + `GL_RED` 组合创建一个纹理，再采样 `.rgb`，
-   观察 swizzle 怎么补出 GB 分量。写出完整的 swizzle 表。
-
-3. 对比 `GL_NEAREST` 和 `GL_LINEAR` 在 TGSI 里 `TEX` 指令的
-   差异（提示：没有差异——过滤模式不在指令里，在 sampler 状态里）。
-   这个发现本身就很重要。
-
-4. 读 `src/mesa/main/texformat.c`，找出
-   `_mesa_choose_tex_format()` 里所有“降级重写”的分支。
-   列出至少 5 个。
-
-## 常见坑
-
-- **格式读回和传入不一致**：见第 1 题，这是正常的驱动行为。
-- **swizzle 设置后没效果**：确认 shader 里真的采样了纹理，
-  未被使用的 sampler view 不会生成。
-- **mipmap 生成后图像变黑**：检查第一个 level 的数据是否
-  完整上传，GenerateMipmap 依赖 level 0。
+| 题 | 结论 |
+|---|---|
+| H11 | `u_scale` 不再参与输出会被链接器 DCE 消除，`glGetUniformLocation` 返回 -1 且不在活动 uniform 列表；「已声明但未激活」与「未声明」返回值相同，仅凭 -1 区分不了。 |
+| H12 | 两条 SSA 约束：① 每个 dst 编号只能定义一次；② 每个 use 的编号必须小于该指令下标（定义先于使用，无前向引用/环）。 |

@@ -1,114 +1,30 @@
-# ex09 三角形光栅化模拟
+# ex09 — 软渲染后端与 Tile 光栅化
 
-## 目标
+> 打通了什么：llvmpipe 的 CPU 渲染管线，以及它与真实 TBDR 硬件的异同。
 
-脱离 Mesa，手写一遍三角形光栅化，理解重心坐标、
-包围盒裁剪和 tile 剔除到底在做什么。
+## 关键机制
 
-这一章不依赖任何 GPU，可以在一台普通机器上用 `gcc` 独立完成。
+- llvmpipe 管线：LLVM JIT 顶点/裁剪 → 分块 binning（常见 64×64 量级）→ 多线程回放 + SIMD 光栅化/着色/混合 → 写回内存帧缓冲。
+- **与 TBDR 最像**：Tile binning + 逐 tile 独立处理。
+- **与 TBDR 最不同**：无专用光栅化/ROP 硬件、无片上 Tile SRAM，全靠 CPU 缓存层级与 LLVM JIT SIMD。
 
-## 背景
+## 对应 Mesa 真实源码
 
-光栅化的核心只有一件事：**对覆盖三角形包围盒的每个像素，
-判断中心是否在三角形内**。
+- `src/gallium/drivers/llvmpipe/lp_draw_arrays.c` — `llvmpipe_draw_vbo`
+- `src/gallium/drivers/llvmpipe/lp_setup.c` — 分块/binning
+- `src/gallium/drivers/llvmpipe/lp_rast.c` — 多线程 tile 回放与光栅化
+- `src/gallium/drivers/llvmpipe/lp_state_fs.c` — 片元着色 JIT
+- `src/gallium/drivers/llvmpipe/lp_flush.c` / `lp_screen.c`
 
-判断用的工具是边函数（edge function）：
+## 面试可讲点
 
-```
-E(P1, P2, P3) = (P2.x - P1.x) * (P3.y - P1.y) - (P2.y - P1.y) * (P3.x - P1.x)
-```
+能用「同一份 Gallium `draw_vbo` 契约分别落到 llvmpipe 与 iris」解释硬件抽象层的价值；也能说明软渲染与移动 tile 硬件的性能边界。
 
-返回的是有向面积的两倍。符号决定点在边的哪一侧，
-绝对值之和等于三角形面积的两倍——这给了重心坐标：
+## 课后验证参考
 
-```
-w1 = E(P2,P3,P) / area,  w2 = E(P3,P1,P) / area,  w3 = E(P1,P2,P) / area
-```
+> 由配套练习册答案区整理，用于自查；面试前需自行改代码跑一次、能复述。
 
-三个权重全为正 ⇒ 点在三角形内。
-
-## 动手
-
-### 1. 实现边函数和基础光栅器
-
-```c
-static float edge(const struct vec2 *p1, const struct vec2 *p2, const struct vec2 *p3) {
-    return (p2->x - p1->x) * (p3->y - p1->y) - (p2->y - p1->y) * (p3->x - p1->x);
-}
-```
-
-用三个 `edge()` 的结果同号来判断，画出三角形，输出 PPM。
-
-**验收标准**：输出一张 256×256 的 PPM，里面的三角形边缘
-应该干净，无锯齿空洞。
-
-### 2. 加 tile 剔除
-
-把屏幕切成 16×16 的 tile，对每个 tile 做一次
-**包围盒 vs 三条边的分离轴测试**：
-
-```c
-float minb = 1e30f;
-for (int i = 0; i < 4; ++i) {
-    float bx = (i & 1) ? (tx+1)*TILE : tx*TILE;
-    float by = (i & 2) ? (ty+1)*TILE : ty*TILE;
-    struct vec2 cp = { bx, by };
-    float b = edge(&V[1].p, &V[2].p, &cp);
-    if (b < minb) minb = b;
-}
-if (minb < 0) continue;   /* 整个 tile 在这条边外侧 */
-```
-
-注意：**不能用“tile 的角点是否在三角形内”来判断**。
-三角形横贯画面时每个 tile 都会至少有一个角进去，
-等于没做剔除。
-
-### 3. 加透视矫正
-
-屏幕空间线性插值的重心坐标是错的。必须除以 w：
-
-```c
-float invw = w1/V[0].p.w + w2/V[1].p.w + w3/V[2].p.w;
-float u = (w1*V[0].uv/V[1].p.w + ...) / invw;
-```
-
-对比两种插值的条纹图——透视矫正后棋盘格应该收敛，
-这是最有说服力的视觉证据。
-
-### 4. 输出 PPM 并观察
-
-```bash
-mkdir -p build && gcc -std=c11 -Wall -Wextra -O0 -g \
-    ex09-tile-raster-sim.c -o build/ex09 && ./build/ex09
-```
-
-**必须加 `-Wall -Wextra`**。这类代码里最容易出的事故是
-`return` 漏写导致返回值来自 `%eax` 寄存器残留——
-编译器会明确告诉你，但刷屏的输出会把它埋掉。
-
-## 课后动手
-
-1. 统计开启和关闭 tile 剔除时分别处理了多少个像素。
-   这个比值就是 tile 剔除的收益。
-
-2. 把三角形顶点顺序反过来（顺时针 → 逆时针），观察
-   边函数符号变化。理解为什么背向剔除只是一条符号判断。
-
-3. 在 tile 剔除之后、逐像素循环之前，加一次“tile 完全被
-   三角形覆盖”的快速路径（直接 memset 填充），
-   测量收益。
-
-4. 把代码扩展为多线程，每个线程处理一批 tile。
-   **不需要加锁**——tile 之间互不重叠。这解释了为什么
-   GPU 的并行不需要锁。
-
-## 常见坑
-
-- **三角形完全空白**：检查顶点绕序和边函数符号，
-  以及 `area` 是否为负。
-- **PPM 上下颠倒**：PPM 原点在左上，你的坐标在左下，
-  写入时 `y` 要翻转。
-- **棋盘格有横条纹**：浮点数精度，把 `u*8.0f` 截断成 int 时
-  负数的位运算是未定义行为，用 `fmodf` 或加偏移修正。
-- **`printf` 在 tile 循环里刷屏**：调试完立刻删掉，
-  48 个 tile 会打出 48 行。
+| 题 | 结论 |
+|---|---|
+| H13 | 注释 `glFinish()` 后测到的是「发命令 + 入队」的时间，不是「画完」的时间；真正的等待被推迟到后续读回或 swap，所以耗时骤降。 |
+| H14 | 某条 edge 在 tile 的 4 个角上全为负 → 三角形整体在该边外侧，整个 tile 不可能被覆盖，可直接跳过内层逐像素循环（空白 tile 快速拒绝）。 |

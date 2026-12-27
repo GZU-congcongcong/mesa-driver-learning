@@ -1,98 +1,30 @@
-# ex05 资源与内存管理
+# ex05 — 源码定位与符号解析
 
-## 目标
+> 打通了什么：在大型源码树中做目录统计与按符号分层定位的基础工具（`ex05-01` / `ex05-02`）。
 
-搞清楚 buffer object、texture 在 Mesa 和驱动两侧分别是什么对象，
-它们的生命周期由谁管理，以及什么时候真正占用显存。
+## 关键机制
 
-## 背景
+- 递归目录遍历（`ex05-01`）的三个防御点：跳过 `.` / `..`、用 `lstat` 而非 `stat` 避免跟进符号链接成环、限制递归深度。
+- 符号定位（`ex05-02`）：按符号所属目录把 `pipe_context` / `nir_shader` / `eglMakeCurrent` / `gbm_bo` / `glDrawArrays` 归类到对应层。
+- **从调用反查实现**：以 `glTexImage2D` 为例，先 `grep -rn "_mesa_TexImage2D" src/mesa/main/`（Mesa 内部实现通常带 `_mesa_` 前缀），再顺调用链 `_mesa_TexImage2D` → `st_TexImage`（`src/mesa/state_tracker/`）→ `pipe_context->resource_create` / `transfer_map`。
+- **`nm` vs `readelf`**：`nm -D libGL.so` 只看动态导出符号，`nm` 看全部符号（含 local），用于确认「某函数是不是由这个 `.so` 导出」；`readelf -Ws` 看符号绑定（GLOBAL/LOCAL）、类型与版本，`readelf -d` 看 `DT_NEEDED` 动态依赖。
+- **关键衔接**：`glTexImage2D` 在 `nm -D` 里常找不到实现符号，因为它走 TLS dispatch 桩（见 ex06），不是普通导出符号。
 
-GL 侧你拿到的是一个 `GLuint` 名字。但这个名字背后有五层对象：
+## 对应 Mesa 真实源码（作为定位练习的目标）
 
-```
-GLuint name
-  → struct gl_buffer_object   (Mesa 核心，src/mesa/main/bufferobj.c)
-    → struct pipe_resource    (Gallium 抽象，src/gallium/include/pipe/p_screen.h)
-      → 驱动私有结构          (比如 softpipe 的 pipe_resource 衍生)
-        → 实际内存            (系统内存 / GEM BO / VRAM)
-```
+- `src/egl/main/eglapi.c`
+- `src/mapi/shared-glapi/core.c`
+- `src/gallium/include/pipe/p_context.h`
 
-关键概念是**引用计数**。`glDeleteBuffers` 不会立即释放内存——
-如果 GPU 还在用它，释放必须延后。这就是 ex10 里 fence 存在的意义。
+## 面试可讲点
 
-## 动手
+能在面试中演示「给一个 GL API 调用，怎么一步步定位到 Mesa 实现与 Gallium 回调」，并说清 `nm`/`readelf` 各自解决什么问题、为什么直接查导出符号会落空。
 
-### 1. 追踪一次分配
+## 课后验证参考
 
-```c
-glGenBuffers(1, &buf);
-glBindBuffer(GL_ARRAY_BUFFER, buf);
-glBufferData(GL_ARRAY_BUFFER, 4096, NULL, GL_STATIC_DRAW);
-```
+> 由配套练习册答案区整理，用于自查；面试前需自行改代码跑一次、能复述。
 
-断点：
-
-```gdb
-break _mesa_BufferData
-break st_bufferobj_data
-break softpipe_resource_create
-```
-
-在 `softpipe_resource_create` 里看 `tmpl->width0` —— 4096 字节的
-缓冲在这里就是宽度为 4096 的一维资源。
-
-### 2. 观察引用计数
-
-`pipe_resource` 里有 `reference.count`。在 `pipe_resource_reference()`
-（`src/gallium/auxiliary/util/u_inlines.h`）上打断点：
-
-```gdb
-break util/u_inlines.h:pipe_resource_reference
-```
-
-单步执行一个 draw，观察 count 怎么涨怎么落。你会看到
-**上下文持有一次、命令缓冲持有一次**这两个典型持有者。
-
-### 3. 观察延迟释放
-
-```c
-glDeleteBuffers(1, &buf);
-```
-
-在 `softpipe_resource_destroy` 上打断点。**如果断点没命中**，
-说明释放被推迟了——查 `util/u_resource.c` 里的
-`texture_reference()` 或 flush 路径。
-
-### 4. 对比持久化映射
-
-```c
-void *p = glMapBufferRange(GL_ARRAY_BUFFER, 0, 4096,
-                           GL_MAP_WRITE_BIT | GL_MAP_PERSISTENT_BIT);
-```
-
-跟踪它和一次性 `glMapBuffer` 在驱动侧的资源创建数量差异。
-持久映射会多出一份额外内存来避免同步。
-
-## 课后动手
-
-1. 连续 `glBufferData` 同一缓冲 100 次，用 `valgrind --tool=massif`
-   观察峰值内存。解释为什么它不是 100 × 4096。
-
-2. 找一个 `pipe_resource` 的 `bind` 位（PIPE_BIND_VERTEX_BUFFER 等），
-   解释为什么 Mesa 要在创建时就知道它被怎么使用。
-
-3. 读 `src/gallium/drivers/softpipe/sp_buffer.c`，写出
-   `buffer_map` 里对 `flush_explicit` 的处理逻辑。这解释了
-   为什么 MAP_UNSYNCHRONIZED 快但不安全。
-
-4. 创建一个 100MB 的缓冲，用 `/proc/self/status` 的 `VmRSS`
-   观察它何时真正占用物理内存（提示：第一 touch 时才发生）。
-
-## 常见坑
-
-- **`glBufferData` 传 NULL 就报错**：确认指针类型，NULL 需要
-  显式 `(void*)0` 在某些编译器下。
-- **massif 显示的内存远小于预期**：软件驱动用的是 malloc，
-  分配器会保留空闲块。看峰值而不是当前值。
-- **引用计数断点太吵**：条件断点
-  `condition N count == 1` 能过滤掉大部分。
+| 题 | 结论 |
+|---|---|
+| H4 | `stat` 会跟进符号链接，指向父目录的链接会让递归无限深入直至爆栈/路径超长；`lstat` + 深度限制是两道防线。 |
+| H5 | `pipe_context` → Gallium；`nir_shader` → compiler/NIR；`eglMakeCurrent` → EGL 核心；`gbm_bo` → GBM；`glDrawArrays` → Mesa GL API / mapi。 |

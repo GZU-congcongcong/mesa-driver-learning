@@ -1,101 +1,29 @@
-# ex06 绘制调用到命令缓冲
+# ex06 — GL dispatch 表与 dlsym 动态解析
 
-## 目标
+> 打通了什么：GL dispatch table 的基本形态，以及运行时动态解析扩展函数的方法。
 
-追踪一次 `glDrawArrays` 如何变成驱动里的命令序列，
-理解“攒批”在哪里发生、为什么重要。
+## 关键机制
 
-## 背景
+- **GL dispatch table**：保存真实 GL 函数指针的跳转表，配合固定长度分发桩，按线程切换（与 ex04 的 `_mesa_glapi_tls_Dispatch` 衔接）。
+- `dlsym` / `eglGetProcAddress` 用于在运行时解析扩展入口，而不是全部在链接期绑定。
+- **为什么不直接导出 `glDrawArrays`**：一个 GL 入口要支持多线程、多 context、多后端，且扩展函数数量在运行时才确定；静态导出符号无法按「当前线程的当前 context」切换实现。`src/mapi/entry_x86-64_tls.h` 的分发桩用 `%fs` 取当前线程 dispatch 指针，再按固定 slot 间接跳转（`jmp *(8 * slot)(%r11)`），O(1)、无锁、按线程隔离。
+- **`dlsym` 拦截后的调用链**：`dlsym("glDrawArrays")` 拿到的是 GLVND / libGLESv2 的**入口桩**（或 `eglGetProcAddress` 返回的分派入口），不是最终驱动函数。真正调用时：桩 → TLS dispatch → 当前 context 绑定的 `_mesa_DrawArrays` → state_tracker → `pipe->draw_vbo` → 具体后端（llvmpipe / iris）。**入口库相同 ≠ 后端相同**。
 
-这是整套练习里最关键的一章。链路是：
+## 对应 Mesa 真实源码
 
-```
-glDrawArrays
-  → _mesa_validate_and_draw           (核心 API 层，参数校验)
-    → st_draw_vbo                     (状态跟踪器入口)
-      → st_validate_state             (见 ex04，提交所有脏状态)
-        → pipe->draw_vbo              (驱动接口)
-          → softpipe 把命令塞进队列
-```
+- `src/mapi/shared-glapi/core.c` — 共享 GLAPI 分发核心
+- `src/mapi/entry_x86-64_tls.h` — x86-64 TLS 分发桩
 
-**核心洞察**：`glDrawArrays` 不会立刻画到屏幕上。它只是在驱动里
-构造并排队一批命令，真正的执行要么等到缓冲满、要么等到 flush。
-这个“攒批”是 GPU 驱动性能的第一支柱。
+## 面试可讲点
 
-## 动手
+能讲清「为什么 GL 需要一层 dispatch 而不是直接导出符号」、TLS 分发桩如何做到 O(1) 且线程隔离，以及 `dlsym` 拿到的为什么只是入口桩而非驱动实现。
 
-### 1. 一次 draw 的完整足迹
+## 课后验证参考
 
-```c
-glDrawArrays(GL_TRIANGLES, 0, 3);
-```
+> 由配套练习册答案区整理，用于自查；面试前需自行改代码跑一次、能复述。
 
-断点：
-
-```gdb
-break _mesa_validate_and_draw
-break st_draw_vbo
-break st_validate_state
-break softpipe_draw_vbo
-```
-
-单步走完，记录每个函数里发生了什么。你会看到
-`st_draw_vbo` 里大量的查询与状态准备代码——**这才是
-真实驱动里 draw 的绝大部分开销所在**。
-
-### 2. 观察 draw 信息结构
-
-在 `st_draw_vbo` 里打印：
-
-```gdb
-p info
-```
-
-`struct pipe_draw_info` 包含顶点数、起始位置、实例数、索引偏移等。
-这是 GL 语义到驱动语义的转换终点。
-
-### 3. 观察命令被排队
-
-softpipe 不模拟硬件异步，它直接执行。要看排队，需要换思路——
-在 `softpipe_draw_vbo` 里加计数：
-
-```c
-static int draw_count = 0;
-debug_printf("draw #%d, count=%u\n", ++draw_count, info->count);
-```
-
-连续发 100 次 draw，看它们是连续执行还是被合并。
-
-### 4. 找到 flush 的触发点
-
-```gdb
-break softpipe_flush
-break st_flush
-```
-
-在程序里画完后调 `glFinish()`，观察 flush 被调用的位置和时机。
-
-## 课后动手
-
-1. 把 100 次 `glDrawArrays(GL_TRIANGLES, 0, 3)` 合并成
-   1 次 `glDrawArrays(GL_TRIANGLES, 0, 300)`，用 `perf stat`
-   对比指令数。这个数字就是批处理价值的最直观体现。
-
-2. 找出 `st_draw_vbo` 里哪一段代码在每次 draw 时都会执行
-   却期望上可以缓存。这是实际优化中最常见的热点。
-
-3. 读 `src/gallium/auxiliary/draw/draw_pt.c`，理解
-   llvmpipe 在顶点处理之后、光栅化之前的并行分块策略。
-   这直接连到 ex07。
-
-4. 在 draw 之间插入 `glGetError()`，观察它是否触发 flush。
-   很多“莫名变慢”的根源是查询打断了批处理。
-
-## 常见坑
-
-- **`st_draw_vbo` 里断点命中两次**：正常，情况包括索引缓冲
-  与顶点缓冲分别处理等路径。看清是哪条。
-- **`info->count` 和你传的数字不一样**：可能被
-  `st->draw` 做过变换，比如退化三角形处理。
-- **perf 数据不稳定**：软件驱动受频率影响大，用
-  `taskset -c 0` 绑核后测量。
+| 题 | 结论 |
+|---|---|
+| H6 | 去掉 `_Thread_local` 后两线程共用同一全局指针，后绑定的覆盖前一个，T1 的下一次调用会跑到 T2 的后端（串味）。 |
+| H7 | 真实 GL 不会直接解引用空指针：glvnd / Mesa 会挂 no-op 桩或报 `GL_INVALID_OPERATION` / unsupported，不会崩进程。 |
+| H8 | `LIBGL_ALWAYS_SOFTWARE=1` 加载 `swrast_dri.so`（llvmpipe），不设时按设备加载如 `iris_dri.so` / `radeonsi_dri.so`；`/proc/self/maps` 是排查「用错驱动」的标准手法。 |

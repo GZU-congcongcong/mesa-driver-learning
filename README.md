@@ -1,70 +1,35 @@
-# Mesa 图形栈动手练习
+# Mesa 图形驱动学习记录
 
-一套围绕 Mesa 3D 图形栈的观察型练习。目标不是写出能跑的渲染器，
-而是在每一层撕开一个口子，看清楚 GPU 驱动从 API 调用到硬件命令到底经历了什么。
+3 年图形上层（ANGLE / D3D11 / PAG）工程师转 Linux 图形驱动的学习实践。
+从 EGL 调用层逐层下探到 Mesa 用户态驱动、Gallium 中间层与 DRM/KMS 内核接口。
 
-## 练习清单
+## 进度
 
-| 编号 | 主题 | 核心问题 |
+| Chapter | 主题 | 状态 |
 |---|---|---|
-| ex01 | 环境搭建与 debug 构建 | 怎么把一个 Mesa 构建跑起来并能单步 |
-| ex02 | GLX/EGL 上下文创建 | 一个 OpenGL 上下文是怎么诞生的 |
-| ex03 | 着色器编译与 IR | GLSL 经过几道转换才变成机器码 |
-| ex04 | 状态跟踪与原子 | 为什么 glEnable 不是一个函数调用那么简单 |
-| ex05 | 资源与内存管理 | buffer object 的生命周期与所有权 |
-| ex06 | 绘制调用到命令缓冲 | 一次 draw 在驱动里留下什么痕迹 |
-| ex07 | 瓦片化光栅化 | GPU 为什么把屏幕切成小块来画 |
-| ex08 | 纹理与采样 | 格式、swizzle、采样器状态的真相 |
-| ex09 | 三角形光栅化模拟 | 自己实现一个软光栅，理解重心坐标与剔除 |
-| ex10 | 命令流与环形缓冲 | 驱动怎么攒批、怎么提交给 GPU |
+| 01 | 环境与 GL 最小基线 | done |
+| 02 | hello-egl | done |
+| 03 | triangle | done |
+| 04 | EGL platform / context | done |
+| 05 | 源码定位 / 符号解析 | done |
+| 06 | dispatch / dlsym | done |
+| 07 | Gallium pipe-context / CSO | done |
+| 08 | Shader 编译 / NIR | done |
+| 09 | 软渲染后端 | done |
+| 10 | 命令流 / caps | done |
+| 11–15 | gbm / dmabuf、fence、offscreen / debug / unittest & build | 待推进 |
 
-## 通用约定
+## 每章结构
 
-**目录结构**
+`exNN/` 目录含源码（`.c` / `.sh`）与 `README.md`。每章 README 统一组织为：
 
-```
-exNN/
-├── README.md        # 本练习说明
-├── src/             # 源码
-└── build/           # 构建产物（.gitignore 忽略）
-```
+- **打通了什么** — 本章目标与结论
+- **关键机制** — 面试可讲的机理与易错点
+- **对应 Mesa 真实源码** — 具体文件路径与函数（基于 Mesa 25.2.8）
+- **面试可讲点** — 能用自己话复述的考察点
+- **课后验证参考** — 配套练习册答案区整理的自查结论，需自行改代码跑一次验证
 
-**构建**
+## 说明
 
-```bash
-meson setup build -Dbuildtype=debug -Db_sanitize=address,undefined
-ninja -C build
-```
-
-`-Db_sanitize=address,undefined` 强烈建议保留。图形代码里越界和未定义行为极常见，
-不加 sanitizer 你看到的诡异现象会无从解释。
-
-**调试**
-
-```bash
-export MESA_DEBUG=1
-export LIBGL_DEBUG=verbose       # 传统 GL 路径
-export GALLIUM_HUD=fps,gpu       # Gallium 前端的即时信息
-gdb --args ./build/ex01
-```
-
-`MESA_DEBUG=1` 会让 Mesa 把内部警告打到 stderr，很多“画不出来”的问题
-第一步就是看这些输出。
-
-## 怎么使用这套练习
-
-1. 先读 README 里的背景，不要跳过。
-2. 动手前先预测一遍输出，再跑，再对比。预测错了才是真正学到东西的地方。
-3. 每道题做完后回头改一个参数重跑，观察变化——单点验证没有观察变化有价值。
-4. 卡住时优先查 Mesa 源码而不是搜索引擎。
-   `src/mesa/`（核心）、`src/gallium/`（Gallium 框架）、
-   `src/intel/`（Intel 驱动）、`src/amd/`（AMD 驱动）是最常去的四个目录。
-
-## 关于难度
-
-ex01–ex03 是环境与应用层，大约各 1–2 小时。
-ex04–ex06 进入驱动内部，需要边读源码边做，每道 3–5 小时。
-ex07–ex10 是算法与数据流模拟，可以脱离真实 Mesa 独立完成。
-
-如果时间有限，优先级是 **ex09 → ex10 → ex06**。
-这三个串起来正好是“一个三角形怎么变成 GPU 命令”的完整链路。
+- 构建产物与临时文件已由 `.gitignore` 排除。
+- 各章「课后验证参考」为配套学习材料的自查结论，面试前需自行复述并配合真实运行结果。
