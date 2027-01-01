@@ -27,3 +27,5 @@
 | H6 | 去掉 `_Thread_local` 后两线程共用同一全局指针，后绑定的覆盖前一个，T1 的下一次调用会跑到 T2 的后端（串味）。 |
 | H7 | 真实 GL 不会直接解引用空指针：glvnd / Mesa 会挂 no-op 桩或报 `GL_INVALID_OPERATION` / unsupported，不会崩进程。 |
 | H8 | `LIBGL_ALWAYS_SOFTWARE=1` 加载 `swrast_dri.so`（llvmpipe），不设时按设备加载如 `iris_dri.so` / `radeonsi_dri.so`；`/proc/self/maps` 是排查「用错驱动」的标准手法。 |
+
+> 进度已同步。
