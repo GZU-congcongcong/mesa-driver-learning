@@ -35,3 +35,5 @@
 | H3 | `glClearColor` 是 context 状态，不随对象共享；EGL 共享 buffer/texture 等对象，不共享状态。 |
 
 > 进度已同步。
+
+> 进度已同步。
