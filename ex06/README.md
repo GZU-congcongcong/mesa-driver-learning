@@ -29,3 +29,5 @@
 | H8 | `LIBGL_ALWAYS_SOFTWARE=1` 加载 `swrast_dri.so`（llvmpipe），不设时按设备加载如 `iris_dri.so` / `radeonsi_dri.so`；`/proc/self/maps` 是排查「用错驱动」的标准手法。 |
 
 > 进度已同步。
+
+> 进度已同步。
