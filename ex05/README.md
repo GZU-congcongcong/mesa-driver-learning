@@ -28,3 +28,5 @@
 |---|---|
 | H4 | `stat` 会跟进符号链接，指向父目录的链接会让递归无限深入直至爆栈/路径超长；`lstat` + 深度限制是两道防线。 |
 | H5 | `pipe_context` → Gallium；`nir_shader` → compiler/NIR；`eglMakeCurrent` → EGL 核心；`gbm_bo` → GBM；`glDrawArrays` → Mesa GL API / mapi。 |
+
+> 进度已同步。
