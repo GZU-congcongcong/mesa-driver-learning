@@ -30,3 +30,5 @@
 | H5 | `pipe_context` → Gallium；`nir_shader` → compiler/NIR；`eglMakeCurrent` → EGL 核心；`gbm_bo` → GBM；`glDrawArrays` → Mesa GL API / mapi。 |
 
 > 进度已同步。
+
+> 进度已同步。
