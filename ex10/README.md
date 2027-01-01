@@ -29,3 +29,5 @@
 | H15 | 用户态释放的是 GEM handle（名字），内核 `drm_gem_object` 有引用计数；命令提交时内核会对引用的 BO 取引用（relocation / `drm_gem_object_get`），GPU 作业期间对象不会被真正释放，直到 fence 完成才放回引用。 |
 
 > 进度已同步。
+
+> 进度已同步。
