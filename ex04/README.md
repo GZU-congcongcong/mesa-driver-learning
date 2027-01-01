@@ -33,3 +33,5 @@
 | H1 | 扩展名必须按词边界匹配，裸 `strstr` 会把 `GL_ARB_foobar` 误判成 `GL_ARB_foo`。 |
 | H2 | 删 `glFinish()` 后 GL 调用只是入队/提交，未等执行完成就读回会拿到旧像素——引出隐式同步与 ch12 fence。 |
 | H3 | `glClearColor` 是 context 状态，不随对象共享；EGL 共享 buffer/texture 等对象，不共享状态。 |
+
+> 进度已同步。
