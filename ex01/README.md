@@ -17,3 +17,5 @@
 ## 面试可讲点
 
 能解释「同一个 `eglQueryString(EGL_EXTENSIONS)` 在 `eglInitialize` 前后结果为什么不同」，以及为什么客户端扩展不能证明底层驱动支持。
+
+> 进度已同步。
